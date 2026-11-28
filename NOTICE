@@ -1,0 +1,7 @@
+LUMEN Share incorpora código de VisualAtlas, de beneb85 y los colaboradores de VisualAtlas.
+https://github.com/beneb85/visual-atlas
+Revisión base: 3be5e738fc1257ec931d5bed77b8f74d18a64298.
+El README de VisualAtlas declara que el código de la aplicación está bajo licencia MIT.
+Esta revisión no proporciona un archivo de licencia o un aviso de copyright para la aplicación.
+Deivis44 mantiene las adaptaciones de LUMEN. El texto MIT adjunto cubre el código de la aplicación. Consulta el repositorio para las atribuciones.
+Three.js r169 conserva su aviso y licencia en assets/three-LICENSE.txt en la exportación.
