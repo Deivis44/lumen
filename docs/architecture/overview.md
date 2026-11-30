@@ -12,6 +12,7 @@ Carpeta seleccionada → provider.py → processing.py → publisher.py → expo
 - `lumen_share/processing.py` produce píxeles orientados, color y metadatos derivados.
 - `lumen_share/publisher.py` prepara el sitio en una carpeta temporal y lo mueve al destino tras la validación. Su manifiesto público solo referencia nombres relativos generados.
 - `lumen_share/server.py` verifica y sirve archivos exactos. El túnel externo encapsula ese servidor.
+- `lumen_share/people.py` asocia regiones de rostro de sidecars XMP con IDs sintéticos. En modo local, el visor consulta esta asociación por separado con una clave de sesión.
 - `index.html` conserva la base visual de VisualAtlas, con una ruta de inicio para colecciones. El modo Share integra el visor exportado con la versión local de Three.js en `viewer/vendor/`.
 
 Los originales, los informes privados y las salidas web permanecen separados del código. El visor conoce el manifiesto. El contrato futuro de biblioteca se diseñará cuando exista un segundo consumidor.

@@ -1,6 +1,8 @@
 """Serve a verified collection on loopback using an explicit path allowlist."""
 
+import json
 import os
+import secrets
 import shutil
 from contextlib import contextmanager
 from functools import partial
@@ -9,6 +11,7 @@ from mimetypes import guess_type
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
+from .people import LocalPeopleAlbum
 from .provider import NOFOLLOW, open_regular
 from .publisher import CSP, inventory
 
@@ -28,9 +31,10 @@ def open_asset(root, name):
 
 
 class CollectionHandler(BaseHTTPRequestHandler):
-    def __init__(self, *args, allowed, root, **kwargs):
+    def __init__(self, *args, allowed, root, people=None, **kwargs):
         self.allowed = allowed
         self.root = root
+        self.people = people
         super().__init__(*args, **kwargs)
 
     def log_message(self, *_):
@@ -46,14 +50,40 @@ class CollectionHandler(BaseHTTPRequestHandler):
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         super().end_headers()
 
+    def send_people(self, include_body):
+        port = self.server.server_port
+        loopback_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        authorization = self.headers.get("Authorization", "").encode("utf-8")
+        if (self.people is None or self.headers.get("Host") not in loopback_hosts
+                or not secrets.compare_digest(authorization, b"Bearer " + self.people.key)):
+            self.send_error(404)
+            return
+        try:
+            content = json.dumps(self.people.read(), ensure_ascii=False).encode()
+        except OSError:
+            self.send_error(503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        if include_body:
+            self.wfile.write(content)
+
     def send_asset(self, include_body):
         try:
             path = urlsplit(self.path)
         except ValueError:
             self.send_error(404)
             return
+        if path.scheme or path.netloc or not path.path.startswith("/"):
+            self.send_error(404)
+            return
+        if path.path == "/__lumen/people":
+            self.send_people(include_body)
+            return
         name = "index.html" if path.path == "/" else path.path.removeprefix("/")
-        if path.scheme or path.netloc or not path.path.startswith("/") or name not in self.allowed:
+        if name not in self.allowed:
             self.send_error(404)
             return
         started = False
@@ -83,11 +113,14 @@ class CollectionHandler(BaseHTTPRequestHandler):
         self.send_asset(include_body=False)
 
 
-def serve(site, port):
+def serve(site, port, people_album=None, people_key_file=None):
     allowed = frozenset(inventory(site))
+    if bool(people_album) != bool(people_key_file):
+        raise ValueError("indica juntos el álbum local y el archivo de clave")
+    people = LocalPeopleAlbum(site, people_album, people_key_file) if people_album else None
     root = os.open(site, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
     try:
-        handler = partial(CollectionHandler, allowed=allowed, root=root)
+        handler = partial(CollectionHandler, allowed=allowed, root=root, people=people)
         with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
             print(f"http://127.0.0.1:{server.server_port} · {len(allowed)} archivos", flush=True)
             server.serve_forever()

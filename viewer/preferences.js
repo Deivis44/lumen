@@ -34,3 +34,50 @@
     });
   });
 })();
+
+document.addEventListener('DOMContentLoaded', () => {
+  const nav = document.querySelector('.lumen-modes');
+  const indicator = nav?.querySelector('.lumen-mode-indicator');
+  if (indicator) {
+    let frame;
+    const placeIndicator = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const active = nav.querySelector('[aria-current="page"]');
+        if (!active) return;
+        indicator.style.width = active.offsetWidth + 'px';
+        indicator.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+        nav.dataset.glassIndicator = 'ready';
+      });
+    };
+    new MutationObserver(placeIndicator).observe(nav, {
+      attributes: true, attributeFilter: ['aria-current'], subtree: true,
+    });
+    if ('ResizeObserver' in window) new ResizeObserver(placeIndicator).observe(nav);
+    else window.addEventListener('resize', placeIndicator);
+    placeIndicator();
+  }
+
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const opaque = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)');
+  for (const surface of document.querySelectorAll('[data-glass="clear"]')) {
+    let bounds;
+    let frame;
+    surface.addEventListener('pointerenter', () => { bounds = surface.getBoundingClientRect(); });
+    surface.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'mouse' || reduceMotion.matches || opaque.matches || !bounds) return;
+      cancelAnimationFrame(frame);
+      const x = 100 * (event.clientX - bounds.left) / bounds.width;
+      const y = 100 * (event.clientY - bounds.top) / bounds.height;
+      frame = requestAnimationFrame(() => {
+        surface.style.setProperty('--glass-x', x + '%');
+        surface.style.setProperty('--glass-y', y + '%');
+        surface.dataset.glassLit = 'true';
+      });
+    }, { passive: true });
+    surface.addEventListener('pointerleave', () => {
+      cancelAnimationFrame(frame);
+      delete surface.dataset.glassLit;
+    });
+  }
+});

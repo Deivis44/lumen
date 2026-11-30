@@ -1,47 +1,59 @@
-# LUMEN Share v0.1
+# LUMEN Share
 
-Explora una selección de tus fotografías en el espacio 3D de VisualAtlas. LUMEN genera una colección web por carpeta, con miniaturas, enfoque progresivo y una vista en cuadrícula. El visitante abre la colección en su navegador.
+LUMEN transforma una carpeta de fotos en una colección web que puedes explorar en 3D, recorrer por constelaciones o abrir en una cuadrícula. La colección conserva los encuadres fotográficos, carga miniaturas para navegar y ofrece resolución completa bajo demanda.
 
-Versión personal mantenida por Deivis44, derivada del visor VisualAtlas de beneb85 y sus colaboradores. [Proyecto original](https://github.com/beneb85/visual-atlas) · [Procedencia y atribución](docs/development/provenance.md)
+La primera beta pública es [v0.1.0-beta.1](https://github.com/Deivis44/lumen/releases/tag/v0.1.0-beta.1). La descarga incluye una demo web con tres paisajes generados para el proyecto. Se desarrolla a partir del visor [VisualAtlas](https://github.com/beneb85/visual-atlas) de beneb85 y sus colaboradores. Deivis44 mantiene LUMEN. [Procedencia](docs/development/provenance.md) · [Cambios](CHANGELOG.md)
 
-## Inicio local
+![Vista Explorar con paisajes de demostración](docs/media/explorar.webp)
 
-Necesitas Linux, Python 3.10+ y Pillow. Si tu sistema ya incluye Pillow, compruébalo con `python -c 'from PIL import Image; print(Image.__version__)'`. Si necesitas instalarlo, consulta la [guía de desarrollo](docs/development/setup.md). Node.js es opcional y se usa para verificar el JavaScript.
+[Ver captura de Cuadrícula](docs/media/cuadricula.webp)
 
-Ejecuta estos comandos desde la raíz del repositorio.
+## Inicio rápido
+
+Necesitas Linux, Python 3.11 o posterior y un navegador moderno. El visor espacial usa WebGL y la cuadrícula ofrece un respaldo. Instala Pillow con la versión fijada por el proyecto. Node.js es opcional para las pruebas del visor.
 
 ```bash
-python -m lumen_share export \
-  --source "/ruta/a/las/fotos-seleccionadas" \
-  --output "$PWD/exports/mi-dia" \
-  --title "Mi día"
-python -m lumen_share serve "$PWD/exports/mi-dia" --port 8080
+git clone https://github.com/Deivis44/lumen.git
+cd lumen
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m lumen_share export --source examples/demo --output exports/demo --title "LUMEN Demo"
+python -m lumen_share serve exports/demo --port 8080
 ```
 
-Abre [127.0.0.1:8080](http://127.0.0.1:8080/). Arrastra para desplazarte, usa la rueda o pinza para avanzar y toca una foto para enfocarla. El selector superior alterna **Explorar**, **Constelación** y **Cuadrícula**. El tema **Sistema**, **Claro** u **Oscuro** se guarda en el navegador. Usa **Filters** para filtrar y **Resolución completa** para abrir la copia al tamaño original. La cuadrícula también funciona sin WebGL. Pulsa Ctrl+C en la terminal del servidor para detenerlo.
+Abre [la colección local](http://127.0.0.1:8080/). Para usar tus imágenes, cambia `--source` a una carpeta elegida y usa un destino nuevo fuera de ella. Se incluyen subcarpetas visibles y archivos JPEG, PNG y WebP estáticos. Un archivo de esos formatos que no se pueda procesar detiene la exportación. Usa Ctrl+C para detener el servidor.
 
-Se recorren las subcarpetas visibles y se aceptan JPEG, PNG y WebP estáticos. El destino debe ser nuevo y estar separado de la fuente. Una foto admitida que no pueda procesarse detiene la exportación. Los archivos con otras extensiones se omiten.
+### Explorar una colección
 
-- Por defecto se publican dimensiones, proporciones y colores calculados. Las copias públicas pierden EXIF, GPS y nombres de origen.
-- `--include-date` añade el día de captura solo si existe en EXIF. `--include-camera` añade el modelo. `--metadata-report private/mi-dia.json` crea un informe privado separado.
-- La copia a resolución completa conserva las dimensiones después de aplicar la orientación. Para fotografías opacas se codifica como JPEG y para fotografías con transparencia como PNG.
-- `--keep-originals` añade un enlace separado a los archivos intactos. Úsalo solo con autorización para compartirlos, incluidos sus metadatos personales.
-- `--sizes 256 640 2048` ajusta el lado largo de las tres previsualizaciones. Las fotos pequeñas conservan su tamaño.
+| Vista | Uso |
+| --- | --- |
+| **Explorar** | Arrastra para moverte, usa la rueda o la pinza para avanzar y toca una foto para enfocarla. La primera visita muestra la entrada, que puedes omitir o repetir con el control junto al título. |
+| **Constelación** | Elige un grupo y mira alrededor desde el centro de su esfera. **Mapa** muestra tu posición y permite saltar a otro grupo. **Vista general** invierte el viaje. |
+| **Cuadrícula** | Abre una foto y usa la tira o las flechas. Los botones de zoom, la rueda y la pinza permiten ampliar. **Resolución completa** abre la copia a sus dimensiones de captura. |
 
-## Compartir por HTTPS
+Los filtros y la foto seleccionada se conservan entre vistas. Al exportar con `--include-date`, la galería ordena las fotos por fecha de captura y deja al final las fotos sin fecha. Puedes escoger el tema claro, oscuro o del sistema.
 
-1. Revisa la colección y su inventario exacto con `python -m lumen_share inventory exports/mi-dia`.
-2. Con la colección aprobada y el servidor local activo, instala [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) y abre otra terminal.
-3. Ejecuta `cloudflared tunnel --url http://127.0.0.1:8080` y prueba el enlace HTTPS antes de compartirlo.
+## Privacidad y publicación
 
-El enlace sin autenticación permite acceso y descarga a cualquier persona que lo obtenga. Ctrl+C en la terminal de cloudflared revoca el acceso por ese túnel. La laptop debe permanecer encendida, despierta y conectada. Las copias ya descargadas permanecen en los equipos de los visitantes. [Documentación de Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+Las copias se generan en el destino, sin cambiar los archivos fuente. El catálogo público contiene dimensiones y colores calculados por defecto. Los JPEG y PNG derivados se guardan sin EXIF, GPS, XMP ni nombres de origen.
 
-Puedes copiar la carpeta exportada a otro equipo para servirla con el mismo comando. Consulta [Seguridad](docs/security.md) para Tailscale Funnel y [Progreso](docs/development/progress.md) para resultados y limitaciones.
+| Opción de exportación | Efecto |
+| --- | --- |
+| `--include-date` | Incluye el día de captura, solo cuando consta en EXIF. |
+| `--include-camera` | Incluye el modelo de cámara. |
+| `--metadata-report private/mi-dia.json` | Escribe un informe fuera de la colección. |
+| `--keep-originals` | Incluye archivos intactos y sus metadatos. Úsala cuando quieras compartirlos. |
+| `--sizes 256 640 2048` | Ajusta el lado largo de miniaturas y previsualizaciones. |
 
-## Alcance y atribuciones
+Para compartir, comprueba la exportación con `python -m lumen_share inventory exports/mi-dia`. Luego puedes servir la carpeta de forma estática o usar HTTPS temporal con el procedimiento de [Seguridad](docs/security.md). Cualquiera que reciba un enlace sin autenticación puede abrir la colección. El servidor y el túnel que apuntan a la laptop necesitan permanecer activos.
 
-Esta versión funciona con carpetas. La biblioteca persistente, Immich, Docker multiarch, Raspberry Pi, RAW/HEIC, video y análisis con modelos quedan para fases posteriores. La fase Share procesa localmente y sirve los recursos del visor desde la misma colección.
+El piloto [Personas con digiKam](docs/guides/digikam.md) consulta archivos XMP en modo local. Los nombres y las regiones de rostro se excluyen de las colecciones públicas.
 
-El motor visual proviene de VisualAtlas por beneb85 y sus colaboradores. El proyecto original declara MIT para su código. Los avisos y las licencias acompañan cada exportación. [VisualAtlas](https://github.com/beneb85/visual-atlas) · [Atribuciones](NOTICE) · [Auditoría](docs/development/audit.md)
+## Alcance de la beta
 
-El [mapa de diseño y funciones](docs/design.md) compara las herramientas de referencia y ordena las siguientes mejoras.
+Share trabaja con carpetas seleccionadas. La biblioteca persistente, RAW y HEIC, video, modelos locales de búsqueda, Immich y Docker ARM64 forman parte del [roadmap](docs/roadmap.md). El rendimiento con miles de fotos y el uso en un teléfono físico siguen por medir.
+
+El código y los recursos que se redistribuyen llevan sus avisos en [LICENSE](LICENSE) y [NOTICE](NOTICE). La interfaz incluye Manrope bajo SIL OFL. Para usar Satoshi en tu propio sitio, puedes pasar el archivo WOFF2 variable oficial con `--satoshi`. [Satoshi](https://www.fontshare.com/fonts/satoshi) · [Licencia de Fontshare](https://www.fontshare.com/licenses/itf-ffl)
+
+[Arquitectura](docs/architecture/overview.md) · [Desarrollo](docs/development/setup.md) · [Contribuir](CONTRIBUTING.md) · [Preparar una release](docs/development/releases.md)

@@ -27,7 +27,7 @@ class ShareTests(unittest.TestCase):
         self.args = Namespace(
             source=self.source, output=self.site, title="Prueba <colección>",
             sizes=(256, 640, 2048), keep_originals=False,
-            include_date=False, include_camera=False, metadata_report=None,
+            include_date=False, include_camera=False, metadata_report=None, satoshi=None,
         )
 
     def write_photo(self, name="album/captura-privada.jpg"):
@@ -62,9 +62,23 @@ class ShareTests(unittest.TestCase):
         self.assertIn("Prueba &lt;colección&gt;", (self.site / "index.html").read_text())
         self.assertNotIn("cdn.jsdelivr.net", (self.site / "index.html").read_text())
         assets = inventory(self.site)
-        self.assertEqual(len(assets), 14)
+        self.assertEqual(len(assets), 23)
         self.assertIn("assets/preferences.js", assets)
         self.assertIn("assets/share.css", assets)
+        self.assertIn("assets/gallery.js", assets)
+        self.assertIn("assets/camera.mjs", assets)
+        self.assertIn("assets/collection.mjs", assets)
+        self.assertIn("assets/intro.mjs", assets)
+        self.assertIn("assets/sphere.mjs", assets)
+        self.assertIn("assets/constellation.mjs", assets)
+        self.assertIn("assets/photo-zoom.mjs", assets)
+        page = (self.site / "index.html").read_text()
+        self.assertIn("viewBox=", page)
+        self.assertIn('aria-controls="panel" aria-expanded="false"', page)
+        self.assertIn('aria-labelledby="share-filters-title" inert', page)
+        self.assertIn('class="lumen-mark"', (self.site / "gallery.html").read_text())
+        self.assertIn("assets/manrope.woff2", assets)
+        self.assertNotIn("assets/satoshi.woff2", assets)
         self.assertEqual((photo["previewEdge"], photo["largeEdge"]), (640, 2048))
         for key, expected in {"thumb": 256, "src": 640, "large": 2048, "full": 2400}.items():
             with Image.open(self.site / photo[key]) as copy:
@@ -87,6 +101,9 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(tagged["date"], "2020-10-03")
         self.assertEqual(tagged["dateSource"], "EXIF DateTimeOriginal")
         self.assertEqual(tagged["camera"], "Camera de prueba")
+        gallery = (self.site / "gallery.html").read_text()
+        self.assertLess(gallery.index(f'data-id="{tagged["id"]}"'), gallery.index(f'data-id="{blank["id"]}"'))
+        self.assertNotIn("17:01:00", gallery)
         self.assertEqual((self.site / tagged["original"]).read_bytes(), source.read_bytes())
         with Image.open(self.site / blank["full"]) as image:
             self.assertEqual(image.getpixel((0, 0))[-1], 128)

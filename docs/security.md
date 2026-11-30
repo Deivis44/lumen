@@ -6,6 +6,10 @@ El manifiesto predeterminado contiene números sintéticos, dimensiones orientad
 
 El servidor admite GET y HEAD para su inventario, desactiva caché compartida y pide a buscadores no indexar. El visor limita sus recursos al propio origen mediante CSP. Controla el directorio exportado y mantenlo estable mientras sirves. Los archivos ya descargados pueden conservarse o reenviarse.
 
+## Personas en vista local
+
+El piloto de [digiKam](guides/digikam.md) lee los sidecars de un álbum separado cuando se habilita explícitamente. El servidor entrega los nombres únicamente en loopback y con la clave de sesión. Los nombres no forman parte de la exportación. Sirve cualquier colección destinada a un túnel con un proceso aparte, sin las opciones de Personas.
+
 ## Elegir mecanismo HTTPS
 
 - **Cloudflare Quick Tunnel**. Recomendado para una prueba temporal. Utiliza el puerto local exacto, no necesita cuenta ni dominio para el modo básico y asigna una URL cambiante sin garantía de disponibilidad. [Documentación oficial](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)

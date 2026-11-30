@@ -1276,9 +1276,21 @@
 
   <script type="module">
     import * as THREE from 'three';
+    import { FRAME_MS, advanceMomentum, timeFactor, wheelPixels } from './viewer/camera.mjs';
+
+    import { colorFamily, colors, collectionViewUrl, loadLocalPeople, orientation, orientations, rememberCollectionView, setupCollectionFilters } from './viewer/collection.mjs';
+    import { startIntro } from './viewer/intro.mjs';
+    import { createSphereViewer } from './viewer/sphere.mjs';
+    import { setupPhotoZoom } from './viewer/photo-zoom.mjs';
+    import { createConstellation } from './viewer/constellation.mjs';
 
     const shareMode = document.documentElement.hasAttribute('data-lumen-share');
-    const fallback = () => location.replace('gallery.html');
+    const localPeople = shareMode ? loadLocalPeople() : null;
+    const sharePhotoDialog = shareMode ? document.getElementById('sphere-photo') : null;
+    let shareIntro;
+    let sharePanelOpen = false;
+    const shareMotion = shareMode ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const fallback = () => location.replace(collectionViewUrl('gallery.html'));
 
     /* ════════════════════════════════════════════════════════════════════════
        Constants.
@@ -1457,6 +1469,13 @@
       CAMERA_FOV, window.innerWidth / window.innerHeight, CAMERA_NEAR, CAMERA_FAR
     );
     camera.position.z = INITIAL_CAMERA_Z;
+    const sphereViewer = shareMode ? createSphereViewer(THREE, renderer, camera, scene.background) : null;
+    const constellation = shareMode ? createConstellation(THREE, scene,
+      document.getElementById('constellation-map'), (key) => {
+        const matches = matchesInSphere(key);
+        if (matches.length && key !== shareGroupKey) selectShareGroup(key, matches);
+      }) : null;
+    const orbitTarget = new THREE.Vector3();
 
     /* ════════════════════════════════════════════════════════════════════════
        Texture cache (LRU).
@@ -1532,7 +1551,8 @@
           mesh.position.copy(p.position);
           if (pool && pool.length) {
             const a = pool[p.mediaIndex % pool.length];
-            mesh.scale.set(p.scale.y * a.aspect, p.scale.y, 1);   // honor the real aspect
+            const tileHeight = p.scale.y * (shareMode ? .82 : 1);
+            mesh.scale.set(tileHeight * a.aspect, tileHeight, 1);
           } else {
             mesh.scale.copy(p.scale);                              // random aspect placeholder…
             refineChunkAspect(mesh, p.mediaIndex);                 // …corrected to the true image aspect
@@ -1663,16 +1683,36 @@
     const SHARE_THUMB_CONCURRENCY = 6;
     const sharePendingThumbs = new Set();
     const shareFailedThumbs = new Set();
+    const shareTileMask = shareMode ? createShareTileMask() : null;
+
+    function createShareTileMask() {
+      const mask = document.createElement('canvas');
+      mask.width = mask.height = 128;
+      const context = mask.getContext('2d');
+      if (!context || typeof context.roundRect !== 'function') return null;
+      context.fillStyle = '#000';
+      context.fillRect(0, 0, 128, 128);
+      context.fillStyle = '#fff';
+      context.beginPath();
+      context.roundRect(0, 0, 128, 128, 2);
+      context.fill();
+      const texture = new THREE.CanvasTexture(mask);
+      texture.generateMipmaps = false;
+      texture.minFilter = THREE.LinearFilter;
+      return texture;
+    }
 
     function setupShareThumbnail(mesh, photo) {
       const tile = mesh.userData;
       tile.shareThumb = photo.thumb;
       tile.shareTint = new THREE.Color(photo.dominantColor);
       mesh.material.color.copy(tile.shareTint);
+      mesh.material.alphaMap = shareTileMask;
+      mesh.material.alphaTest = .025;
       mesh.onBeforeRender = loadVisibleShareThumbnail;
     }
 
-    function loadVisibleShareThumbnail() {
+    function loadVisibleShareThumbnail(_renderer, _scene, activeCamera) {
       if (this.material.map) return;
       const { shareThumb } = this.userData;
       const texture = personalTexCache.get(shareThumb);
@@ -1685,10 +1725,11 @@
       if (sharePendingThumbs.size >= SHARE_THUMB_CONCURRENCY ||
           sharePendingThumbs.has(shareThumb) || shareFailedThumbs.has(shareThumb)) return;
 
-      const distance = Math.max(1, camera.position.distanceTo(this.position));
+      const distance = Math.max(1, activeCamera.position.distanceTo(this.position));
       const viewport = renderer.domElement.clientHeight;
-      const pixels = this.scale.y * viewport / (2 * distance * Math.tan(camera.fov * Math.PI / 360));
-      if (pixels < 14) return;
+      const pixels = this.scale.y * viewport / (2 * distance * Math.tan(activeCamera.fov * Math.PI / 360));
+      const minimumPixels = viewMode === 'cluster' && shareMatches.length <= 180 ? 8 : 14;
+      if (pixels < minimumPixels) return;
 
       sharePendingThumbs.add(shareThumb);
       texLoader.load(shareThumb, (loaded) => {
@@ -1799,7 +1840,7 @@
           kind: 'personal', photo: p,
           homePos: home, clusterPos: home.clone(),
           opacity: 0, match: true,
-          bucket: colorBucket(p.dominantColor),
+          bucket: shareMode ? colorFamily(p.dominantColor) : colorBucket(p.dominantColor),
           dateNum: dateToNum(p.date),
         };
         if (shareMode) setupShareThumbnail(mesh, p);
@@ -1831,6 +1872,10 @@
 
     // ── Layout engine — compute each mesh's clusterPos for the active attribute ──
     function computeClusterPositions() {
+      if (shareMode) {
+        layoutShareConstellation();
+        return;
+      }
       const R = 150;
       const meshes = personalMeshes;
       if (!meshes.length) return;
@@ -1862,10 +1907,12 @@
         if (dated.length) {
           const COLS = Math.min(60, Math.max(8, Math.round(Math.sqrt(dated.length) * 2)));
           const perCol = Math.ceil(dated.length / COLS);
+          const columns = Math.ceil(dated.length / perCol);
+          const span = shareMode ? Math.min(R * 2.6, (columns - 1) * 36) : R * 2.6;
           dated.forEach((m, idx) => {
             const ci = Math.floor(idx / perCol);
             const within = idx % perCol;
-            const x = (ci / Math.max(Math.ceil(dated.length / perCol) - 1, 1) - 0.5) * R * 2.6;
+            const x = (ci / Math.max(columns - 1, 1) - 0.5) * span;
             const seed = hashString(m.userData.photo.id);
             const y = (within - (perCol - 1) / 2) * 15 + (seededRandom(seed + 53) - 0.5) * 6;
             m.userData.clusterPos.set(x, y, -10 - seededRandom(seed + 91) * 30);
@@ -1888,25 +1935,245 @@
     }
 
     // Camera target that frames the whole cluster layout (aspect-aware, margin).
-    function clusterViewTarget() {
-      if (!personalMeshes.length) return new THREE.Vector3(0, 0, 60);
+    function clusterViewTarget(meshes = shareMode ? shareMatches : personalMeshes, position = 'clusterPos') {
+      if (!meshes.length) return new THREE.Vector3(0, 0, 60);
       // Frame on the BOUNDING-BOX centre (not the mass centroid): a dense group must
       // not pull the camera off so the sparse side falls out of frame. This keeps the
       // whole layout centred on every screen aspect — important on narrow phones.
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      for (const m of personalMeshes) {
-        const p = m.userData.clusterPos;
-        minX = Math.min(minX, p.x - m.scale.x * 0.5); maxX = Math.max(maxX, p.x + m.scale.x * 0.5);
-        minY = Math.min(minY, p.y - m.scale.y * 0.5); maxY = Math.max(maxY, p.y + m.scale.y * 0.5);
-        minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+      for (const m of meshes) {
+        const p = m.userData[position];
+        const orbit = position === 'clusterPos' ? m.userData.clusterOrbit : null;
+        if (orbit) orbitTarget.copy(p).add(orbit.offset);
+        const point = orbit ? orbitTarget : p;
+        minX = Math.min(minX, point.x - m.scale.x * 0.5); maxX = Math.max(maxX, point.x + m.scale.x * 0.5);
+        minY = Math.min(minY, point.y - m.scale.y * 0.5); maxY = Math.max(maxY, point.y + m.scale.y * 0.5);
+        minZ = Math.min(minZ, point.z); maxZ = Math.max(maxZ, point.z);
+      }
+      if (shareMode && position === 'clusterPos' && meshes === shareMatches && !shareFilterCount) {
+        const bounds = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
+        constellation.extendBounds(bounds);
+        ({ x: minX, y: minY, z: minZ } = bounds.min);
+        ({ x: maxX, y: maxY, z: maxZ } = bounds.max);
       }
       const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
       const halfW = Math.max((maxX - minX) / 2, 1), halfH = Math.max((maxY - minY) / 2, 1), halfD = (maxZ - minZ) / 2;
       const halfFov = THREE.MathUtils.degToRad(CAMERA_FOV * 0.5);
-      const dV = halfH / Math.tan(halfFov);
-      const dH = halfW / (Math.tan(halfFov) * camera.aspect);
+      const tangent = Math.tan(halfFov);
+      let verticalSpace = 1;
+      let offset = 0;
+      if (shareMode && viewMode === 'cluster') {
+        const height = window.innerHeight;
+        const top = document.querySelector('.lumen-modes').getBoundingClientRect().bottom + 12;
+        const bottom = document.getElementById('constellation-groups').getBoundingClientRect().top - 12;
+        if (bottom > top) {
+          verticalSpace = Math.max(.32, (bottom - top) / height);
+          offset = 1 - (top + bottom) / height;
+        }
+      }
+      const dV = halfH / (tangent * verticalSpace);
+      const dH = halfW / (tangent * camera.aspect);
       const dist = Math.max(dV, dH) * 1.15 + halfD + 25;
-      return new THREE.Vector3(cx, cy, cz + dist);
+      return new THREE.Vector3(cx, cy - offset * dist * tangent, cz + dist);
+    }
+
+    let shareMatches = [];
+    let shareFilterCount = 0;
+    let shareGroups = new Map();
+    let shareGroupKey = null;
+    let shareSphereDrift = true;
+
+    function frameShareSelection(meshes, position) {
+      dismissFocus();
+      flight.active = false;
+      ctrl.velocity.set(0, 0, 0);
+      ctrl.targetVel.set(0, 0, 0);
+      autoTarget = meshes.length ? clusterViewTarget(meshes, position) : null;
+    }
+
+    function layoutShareConstellation() {
+      shareGroups = new Map();
+      shareGroupKey = null;
+      const months = new Set(personalPhotos.map((photo) => photo.date?.slice(0, 7)).filter(Boolean));
+      const dateLength = months.size > 18 ? 4 : 7;
+      for (const mesh of personalMeshes) {
+        const { photo, bucket, orient } = mesh.userData;
+        const key = clusterBy === 'color' ? bucket : clusterBy === 'orientation' ? orient :
+          photo.date?.slice(0, dateLength) || 'undated';
+        if (!shareGroups.has(key)) shareGroups.set(key, []);
+        shareGroups.get(key).push(mesh);
+      }
+      if (clusterBy === 'date') shareGroups = new Map([...shareGroups].sort(([a], [b]) => a.localeCompare(b)));
+
+      constellation.layout(shareGroups, sphereLabel);
+      renderShareGroups();
+    }
+
+    function sphereLabel(key, count) {
+      const label = clusterBy === 'color' ? colors.get(key)?.[0] :
+        clusterBy === 'orientation' ? orientations.get(key) : key === 'undated' ? 'Sin fecha' : key;
+      return label + ' · ' + count;
+    }
+
+    function matchesInSphere(key) {
+      return shareGroups.get(key)?.filter((mesh) => mesh.userData.match) ?? [];
+    }
+
+    function syncConstellationMap(counts) {
+      const visible = counts ?? new Map([...shareGroups].map(([key]) => [key, matchesInSphere(key).length])
+        .filter(([, count]) => count > 0));
+      constellation.sync(visible, shareGroupKey, sphereLabel);
+    }
+
+    function renderShareGroups() {
+      const panel = document.getElementById('constellation-groups');
+      panel.hidden = viewMode !== 'cluster';
+      constellation.show(!panel.hidden);
+      if (panel.hidden) return;
+      if (!sphereViewer.active) {
+        document.getElementById('sphere-drift').hidden = true;
+        document.getElementById('sphere-status').textContent = 'Elige una esfera o toca una foto de su grupo';
+      }
+      const list = document.getElementById('constellation-list');
+      const activeGroup = shareGroups.get(shareGroupKey);
+      if (!activeGroup?.some((mesh) => mesh.userData.match)) shareGroupKey = null;
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.textContent = 'Vista general';
+      all.setAttribute('aria-pressed', String(shareGroupKey === null));
+      all.onclick = () => selectShareGroup(null, shareMatches);
+      list.replaceChildren(all);
+      const counts = new Map();
+      for (const key of shareGroups.keys()) {
+        const matches = matchesInSphere(key);
+        if (!matches.length) continue;
+        const reference = clusterBy === 'color' ? colors.get(key) : null;
+        counts.set(key, matches.length);
+        const button = document.createElement('button');
+        button.type = 'button';
+        const central = constellation.get(key).central;
+        button.textContent = sphereLabel(key, matches.length);
+        if (central) button.setAttribute('aria-label', button.textContent + ' · Grupo central');
+        button.dataset.groupKey = key;
+        button.setAttribute('aria-pressed', String(key === shareGroupKey));
+        if (reference) button.style.setProperty('--swatch', reference[1]);
+        button.onclick = (event) => {
+          selectShareGroup(key, matches);
+          if (!event.detail) canvas.focus({ preventScroll: true });
+        };
+        list.append(button);
+      }
+      syncConstellationMap(counts);
+    }
+
+    function selectShareGroup(key, meshes, firstPhotoId, immediate = false) {
+      shareGroupKey = key;
+      const list = document.getElementById('constellation-list');
+      let activeButton;
+      for (const button of list.children) {
+        const active = (button.dataset.groupKey ?? null) === key;
+        button.setAttribute('aria-pressed', String(active));
+        if (active) activeButton = button;
+      }
+      document.getElementById('sphere-drift').hidden = key === null;
+      rememberCollectionView({ axis: clusterBy, sphere: key });
+      syncConstellationMap();
+      if (key === null) {
+        document.getElementById('sphere-status').textContent = 'Elige una esfera o toca una foto de su grupo';
+        if (sphereViewer.active) {
+          const target = clusterViewTarget();
+          sphereViewer.exit(target, shareMatches, constellation.visiblePaths, () => {
+            ctrl.basePos.copy(target);
+            autoTarget = null;
+          });
+        } else frameShareSelection(meshes, 'clusterPos');
+        return;
+      }
+      frameShareSelection([], 'clusterPos');
+      const remembered = new URLSearchParams(location.search).get('photo');
+      const anchor = firstPhotoId ?? remembered;
+      sphereViewer.open(meshes, constellation.get(key).center, anchor, shareMatches,
+        constellation.visiblePaths, immediate);
+      const label = activeButton?.textContent.split(' · ')[0] ?? 'Esfera';
+      document.getElementById('sphere-status').textContent =
+        label + ' · Arrastra para mirar alrededor';
+    }
+
+    let resetSharePhotoZoom;
+    let inspectedPhoto;
+
+    function inspectSharePhoto(photo) {
+      if (!photo) return;
+      inspectedPhoto = photo;
+      rememberCollectionView({ photo: photo.id });
+      const dialog = document.getElementById('sphere-photo');
+      const image = dialog.querySelector('img');
+      dialog.querySelector('h2').textContent = photo.filename;
+      image.alt = photo.filename;
+      image.src = photo.src;
+      dialog.querySelector('.detail-full').href = photo.full;
+      const gallery = collectionViewUrl('gallery.html');
+      gallery.searchParams.set('photo', photo.id);
+      dialog.querySelector('.detail-gallery').href = gallery;
+      dialog.showModal();
+      resetSharePhotoZoom();
+    }
+
+    function initShareCollection(people) {
+      const panel = document.getElementById('panel');
+      const axis = document.getElementById('constellation-axis');
+      const detail = document.getElementById('sphere-photo');
+      const drift = document.getElementById('sphere-drift');
+      drift.onclick = () => {
+        shareSphereDrift = !shareSphereDrift;
+        drift.setAttribute('aria-pressed', String(shareSphereDrift));
+      };
+      detail.querySelector('.detail-close').onclick = () => detail.close();
+      resetSharePhotoZoom = setupPhotoZoom(detail, (scale) => {
+        const image = detail.querySelector('img');
+        if (scale > 1.15 && inspectedPhoto.large && image.getAttribute('src') !== inspectedPhoto.large) {
+          image.src = inspectedPhoto.large;
+        }
+      });
+      detail.addEventListener('close', () => detail.querySelector('img').removeAttribute('src'));
+      document.getElementById('info-inspect').onclick = () => inspectSharePhoto(focusPhotoFor(focus.mesh));
+      const entries = personalMeshes.map((mesh) => {
+        const { photo, bucket } = mesh.userData;
+        mesh.userData.orient = orientation(photo);
+        return { mesh, id: photo.id, color: bucket, orientation: mesh.userData.orient, date: photo.date, camera: photo.camera };
+      });
+      axis.querySelector('[value="date"]').disabled = !personalPhotos.some((photo) => photo.date);
+      axis.onchange = () => setClusterBy(axis.value);
+      setupCollectionFilters(panel.querySelector('.collection-filters'), entries, (matches, count, changed) => {
+        const hadFilters = shareFilterCount > 0;
+        shareFilterCount = count;
+        shareMatches = matches.map(({ mesh }) => mesh);
+        const included = new Set(shareMatches);
+        if (focus.active && !included.has(focus.mesh.userData.ambientSrc || focus.mesh)) dismissFocus();
+        for (const mesh of personalMeshes) {
+          const visible = included.has(mesh);
+          mesh.userData.match = visible;
+          if (!visible) {
+            mesh.visible = false;
+            mesh.userData.opacity = 0;
+          }
+        }
+        const dock = document.getElementById('dock-filters');
+        const badge = document.getElementById('dock-filters-sub');
+        badge.textContent = count;
+        badge.hidden = !count;
+        dock.setAttribute('aria-label', count ? 'Filtros activos (' + count + ')' : 'Filtros');
+        document.getElementById('share-no-results').hidden = Boolean(shareMatches.length);
+        renderShareGroups();
+        if (viewMode === 'cluster' && changed) {
+          const group = shareGroups.get(shareGroupKey)?.filter((mesh) => included.has(mesh));
+          if (group?.length) selectShareGroup(shareGroupKey, group);
+          else selectShareGroup(null, shareMatches);
+        } else if (viewMode === 'explore' && (hadFilters || count)) {
+          if (count) frameShareSelection(shareMatches, 'homePos');
+          else resetView();
+        }
+      }, people);
     }
 
     // ── Filtering ──
@@ -1917,22 +2184,11 @@
       const narrowed = filters.dateMin > dateSpanMin || filters.dateMax < dateSpanMax;
       if (shareMode && narrowed && !p.date) return false;
       if (u.dateNum && (u.dateNum < filters.dateMin || u.dateNum > filters.dateMax)) return false;
-      if (shareMode && cameraFilter && p.camera !== cameraFilter) return false;
       if (filters.locations.size && !filters.locations.has(p.location || 'Unknown')) return false;
       if (filters.colors.size && !filters.colors.has(u.bucket)) return false;
       if (filters.orient.size && !filters.orient.has(u.orient)) return false;
       if (filters.tags.size && !(u.tags && u.tags.some((t) => filters.tags.has(t)))) return false;
       return true;
-    }
-    let cameraFilter = '';
-    function setupShareCamera() {
-      const cameras = [...new Set(personalPhotos.map((photo) => photo.camera).filter(Boolean))].sort();
-      if (!cameras.length) return;
-      const select = document.getElementById('share-camera-select');
-      select.add(new Option('Todas', ''));
-      for (const name of cameras) select.add(new Option(name, name));
-      document.getElementById('share-camera').hidden = false;
-      select.onchange = () => { cameraFilter = select.value; applyFilters(); };
     }
     function applyFilters() {
       let shown = 0;
@@ -1941,22 +2197,26 @@
         if (m.userData.match) shown++;
       }
       const el = document.getElementById('count');
-      if (el) el.textContent = `${shown} / ${personalMeshes.length} photos`;
+      if (el) el.textContent = shareMode
+        ? `${shown} de ${personalMeshes.length} ${personalMeshes.length === 1 ? 'foto' : 'fotos'}`
+        : `${shown} / ${personalMeshes.length} photos`;
 
       // Reflect active filter count on the dock button.
       const dateNarrowed = filters.dateMin > dateSpanMin || filters.dateMax < dateSpanMax;
-      const active = filters.locations.size + filters.colors.size + filters.orient.size + filters.tags.size + (dateNarrowed ? 1 : 0) + (cameraFilter ? 1 : 0);
+      const active = filters.locations.size + filters.colors.size + filters.orient.size + filters.tags.size + (dateNarrowed ? 1 : 0);
       const sub  = document.getElementById('dock-filters-sub');
       const fbtn = document.getElementById('dock-filters');
-      if (sub)  sub.textContent = active ? `${active} on` : '';
+      if (shareMode) {
+        sub.textContent = active;
+        sub.hidden = !active;
+        fbtn.setAttribute('aria-label', active ? `Filtros, ${active} ${active === 1 ? 'activo' : 'activos'}` : 'Filtros');
+      } else if (sub) sub.textContent = active ? `${active} on` : '';
       if (fbtn) fbtn.classList.toggle('on-badge', active > 0);
     }
 
     // Reset every active filter (locations, colors, orientation, subjects, date) + UI, then re-apply.
     function clearFilters() {
       filters.locations.clear(); filters.colors.clear(); filters.orient.clear(); filters.tags.clear();
-      cameraFilter = '';
-      document.getElementById('share-camera-select').value = '';
       const minEl = document.getElementById('date-min');
       const maxEl = document.getElementById('date-max');
       if (minEl) minEl.value = 0;
@@ -1978,7 +2238,17 @@
     function setupShareModes() {
       const selectedMode = () => new URLSearchParams(location.search).get('view') === 'cluster'
         ? 'cluster' : 'explore';
+      const restoreSphere = (refresh = false, immediate = false) => {
+        if (viewMode !== 'cluster') return;
+        const key = new URLSearchParams(location.search).get('sphere');
+        const matches = matchesInSphere(key);
+        if (matches.length && (key !== shareGroupKey || refresh)) {
+          selectShareGroup(key, matches, undefined, immediate);
+        }
+        else if (!matches.length && shareGroupKey !== null) selectShareGroup(null, shareMatches);
+      };
       setMode(selectedMode());
+      requestAnimationFrame(() => restoreSphere(false, true));
       updateShareModeLinks();
       for (const link of document.querySelectorAll('[data-lumen-mode]')) {
         link.addEventListener('click', (event) => {
@@ -1991,9 +2261,23 @@
           else url.searchParams.delete('view');
           history.pushState(null, '', url);
           setMode(mode);
+          restoreSphere();
         });
       }
-      window.addEventListener('popstate', () => setMode(selectedMode()));
+      window.addEventListener('popstate', () => {
+        const axis = new URLSearchParams(location.search).get('axis');
+        const select = document.getElementById('constellation-axis');
+        if (viewMode === 'cluster' && selectedMode() === 'cluster' &&
+            [...select.options].some((option) => option.value === axis && !option.disabled) && axis !== clusterBy) {
+          select.value = axis;
+          sphereViewer.close();
+          clusterBy = axis;
+          computeClusterPositions();
+          autoTarget = clusterViewTarget();
+        }
+        setMode(selectedMode());
+        restoreSphere(true);
+      });
     }
 
     function setMode(mode) {
@@ -2008,21 +2292,32 @@
       // Clear any leftover pan/scroll momentum so it can't instantly cancel the framing fly.
       ctrl.velocity.set(0, 0, 0); ctrl.targetVel.set(0, 0, 0);
       if (mode === 'cluster') {
-        // Always enter clustering on the Date axis (chronological is the most legible
-        // default). updateClusterAvailability() falls back if a collection has no dates.
-        clusterBy = 'date';
-        const sel = document.getElementById('cluster-by');
-        if (sel) sel.value = 'date';
-        updateClusterAvailability();
+        if (shareMode) {
+          const select = document.getElementById('constellation-axis');
+          const axis = new URLSearchParams(location.search).get('axis');
+          if ([...select.options].some((option) => option.value === axis && !option.disabled)) select.value = axis;
+          clusterBy = select.value;
+        } else {
+          clusterBy = 'date';
+          document.getElementById('cluster-by').value = 'date';
+          updateClusterAvailability();
+        }
         computeClusterPositions();
         autoTarget = clusterViewTarget();
+      } else if (shareMode) {
+        sphereViewer.close();
+        renderShareGroups();
+        if (shareFilterCount) frameShareSelection(shareMatches, 'homePos');
+        else autoTarget = new THREE.Vector3(0, 0, 34);
       } else {
         autoTarget = new THREE.Vector3(0, 0, 12);   // fly back near the home cluster
       }
     }
     function setClusterBy(by) {
       clusterBy = by;
+      if (shareMode) rememberCollectionView({ axis: by, sphere: null });
       if (viewMode === 'cluster') {
+        sphereViewer?.close();
         ctrl.velocity.set(0, 0, 0); ctrl.targetVel.set(0, 0, 0);
         computeClusterPositions(); autoTarget = clusterViewTarget();
       }
@@ -2267,7 +2562,7 @@
       if (shareMode && !personalPhotos.length) throw new Error('Colección vacía o inaccesible');
       basePhotos = personalPhotos.slice();   // cached for Reset View → Explore home
       if (personalPhotos.length) buildPersonalMeshes();
-      buildPanel();   // always present so Filters + Import work even without photos.json
+      if (!shareMode) buildPanel();
     }
 
     /* ════════════════════════════════════════════════════════════════════════
@@ -3168,14 +3463,29 @@
     }
     // ─────────────────────────────────────────────────────────────────────────
 
+    function setFiltersOpen(open) {
+      const panel = document.getElementById('panel');
+      const button = document.getElementById('dock-filters');
+      if (shareMode && !open && panel.contains(document.activeElement)) {
+        button.focus({ preventScroll: true });
+      }
+      panel.classList.toggle('open', open);
+      button.classList.toggle('active', open);
+      if (!shareMode) return;
+      sharePanelOpen = open;
+      panel.inert = !open;
+      button.setAttribute('aria-expanded', String(open));
+      if (open && document.activeElement === button) {
+        document.getElementById('panel-close').focus({ preventScroll: true });
+      }
+    }
+
     function openFilters() {
       closeBookmarks();
-      document.getElementById('panel').classList.add('open');
-      document.getElementById('dock-filters').classList.add('active');
+      setFiltersOpen(true);
     }
     function closeFilters() {
-      document.getElementById('panel').classList.remove('open');
-      document.getElementById('dock-filters').classList.remove('active');
+      setFiltersOpen(false);
     }
     function openBookmarks()  {
       closeFilters();
@@ -3306,6 +3616,46 @@
         m.userData.clusterPos.copy(pos);
         m.position.copy(pos);
       });
+    }
+
+    function placeIntroPhotos(cards) {
+      const byId = new Map(personalMeshes.map((mesh) => [mesh.userData.photo.id, mesh]));
+      const samples = new Map();
+      const tangent = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
+      for (const [index, card] of cards.entries()) {
+        const id = card.dataset.photo;
+        const mesh = byId.get(id);
+        if (!mesh) continue;
+        const angle = (index + .32) * 2 * Math.PI / cards.length - Math.PI / 2;
+        const depth = 40 + (index % 3) * 5;
+        const halfHeight = depth * tangent;
+        const halfWidth = halfHeight * camera.aspect;
+        const scale = Math.min(1, halfWidth * .48 / mesh.scale.x, halfHeight * .34 / mesh.scale.y);
+        mesh.scale.multiplyScalar(scale);
+        mesh.userData.introSample = true;
+        const position = mesh.userData.homePos;
+        position.set(Math.cos(angle) * halfWidth * .67, Math.sin(angle) * halfHeight * .58, 34 - depth);
+        mesh.position.copy(position);
+        mesh.userData.clusterPos.copy(position);
+        samples.set(id, mesh);
+      }
+      return samples;
+    }
+
+    function projectIntroPhoto(mesh) {
+      if (!mesh) return null;
+      camera.updateMatrixWorld();
+      const point = mesh.position.clone().project(camera);
+      const corner = mesh.position.clone();
+      corner.x += mesh.scale.x * .5;
+      corner.y += mesh.scale.y * .5;
+      corner.project(camera);
+      return {
+        x: (point.x + 1) * window.innerWidth / 2,
+        y: (1 - point.y) * window.innerHeight / 2,
+        width: (corner.x - point.x) * window.innerWidth,
+        height: (corner.y - point.y) * window.innerHeight,
+      };
     }
 
     /* ── Collection model ─────────────────────────────────────────────────────
@@ -4202,14 +4552,25 @@
     }
     // Reset View — recenter the CURRENT collection only (never switch/reload).
     function resetView() {
+      if (sphereViewer?.active) {
+        sphereViewer.resetLook();
+        return;
+      }
       dismissFocus();
       flight.active = false;
+      if (shareMode) {
+        ctrl.velocity.set(0, 0, 0);
+        ctrl.targetVel.set(0, 0, 0);
+      }
       if (viewMode === 'cluster') {
         // Stay in Cluster mode — just rebuild and re-frame the clustered layout.
         computeClusterPositions();
         autoTarget = clusterViewTarget();
       } else if (canvasSource === 'explore') {
         setMode('explore'); autoTarget = new THREE.Vector3(0, 0, 0);
+      } else if (shareMode) {
+        if (shareFilterCount) frameShareSelection(shareMatches, 'homePos');
+        else autoTarget = new THREE.Vector3(0, 0, 34);
       } else {
         centerOnCollection();   // camera back to the collection's centre; nodes untouched
       }
@@ -4219,7 +4580,7 @@
       document.getElementById('dock-reset').onclick     = resetView;
       document.getElementById('dock-nav').onclick       = () => dismissFocus();
       document.getElementById('info-bm').onclick        = toggleBookmark;
-      document.getElementById('wordmark').onclick       = goExplore;   // logo = home (AIC explore)
+      if (!shareMode) document.getElementById('wordmark').onclick = goExplore;
 
       const panel = document.getElementById('panel');
       const bm    = document.getElementById('bookmarks');
@@ -4394,9 +4755,20 @@
     const raycaster = new THREE.Vector2();
     const _v = new THREE.Vector3();   // scratch for projecting the info-bar position
 
+    function frameFocusedPhoto(mesh) {
+      const halfHeight = focus.scaleTarget.y * 0.5 / 0.65;
+      const halfSpan = shareMode
+        ? Math.max(halfHeight, focus.scaleTarget.x * 0.5 / (camera.aspect * 0.86))
+        : halfHeight;
+      const distance = halfSpan / Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV * 0.5));
+      focus.target.copy(mesh.position);
+      focus.target.z += distance;
+    }
+
     function focusOnMesh(mesh) {
       // Save where the camera is RIGHT NOW so dismiss can fly back exactly here.
-      if (!focus.active) focus.returnPos.copy(ctrl.basePos);
+      if (shareMode && focus.active && focus.mesh !== mesh) dismissFocus();
+      else if (!focus.active) focus.returnPos.copy(ctrl.basePos);
 
       focus.active = true;
       focus.mesh   = mesh;
@@ -4405,11 +4777,7 @@
       // Pull in a full-resolution texture for the image we're flying into.
       upgradeFocusTexture(mesh);
 
-      const pos  = mesh.position;
-      const h    = mesh.scale.y;
-      // Distance so the plane fills ~65 % of viewport height.
-      const dist = (h * 0.5) / (Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV * 0.5)) * 0.65);
-      focus.target.set(pos.x, pos.y, pos.z + dist);
+      frameFocusedPhoto(mesh);
 
       ctrl.velocity.set(0, 0, 0);
       ctrl.targetVel.set(0, 0, 0);
@@ -4447,6 +4815,10 @@
         if (photo) {
           document.getElementById('info-src').textContent =
             [`${photo.width} × ${photo.height}`, photo.date, photo.camera].filter(Boolean).join(' · ');
+          const gallery = collectionViewUrl('gallery.html');
+          gallery.searchParams.set('photo', photo.id);
+          rememberCollectionView({ photo: photo.id });
+          document.getElementById('info-gallery').href = gallery;
           const original = document.getElementById('info-original');
           original.hidden = !photo.original;
           if (photo.original) {
@@ -4458,6 +4830,7 @@
     }
 
     function dismissFocus() {
+      if (shareMode && !focus.active) return;
       if (focus.mesh) {
         const current = focus.mesh;
         if (current.userData.shareTexture) {
@@ -4479,6 +4852,11 @@
     }
 
     function handleClick(clientX, clientY) {
+      if (sphereViewer?.active) {
+        const photo = sphereViewer.pick(clientX, clientY);
+        if (photo) inspectSharePhoto(photo);
+        return;
+      }
       const ndcX = (clientX / window.innerWidth)  * 2 - 1;
       const ndcY = -(clientY / window.innerHeight) * 2 + 1;
 
@@ -4486,7 +4864,7 @@
       rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
 
       const candidates = [];
-      if (viewMode !== 'cluster')
+      if (viewMode !== 'cluster' && !shareFilterCount)
         for (const entry of liveChunks.values())
           for (const m of entry.meshes)
             if (m.visible && m.material.opacity > 0.15) candidates.push(m);
@@ -4498,7 +4876,12 @@
         // Clicked the already-focused image → zoom back out.
         dismissFocus();
       } else if (hits.length > 0) {
-        focusOnMesh(hits[0].object);
+        const mesh = hits[0].object;
+        const group = shareMode && viewMode === 'cluster' && mesh.userData.shareGroupKey;
+        if (group) {
+          const matches = shareGroups.get(group).filter((candidate) => candidate.userData.match);
+          selectShareGroup(group, matches, mesh.userData.photo.id);
+        } else focusOnMesh(mesh);
       } else {
         dismissFocus();
       }
@@ -4509,7 +4892,7 @@
       const rc = new THREE.Raycaster();
       rc.setFromCamera(new THREE.Vector2(0, 0), camera);
       const candidates = [];
-      if (viewMode !== 'cluster')
+      if (viewMode !== 'cluster' && !shareFilterCount)
         for (const entry of liveChunks.values())
           for (const m of entry.meshes)
             if (m.visible && m.material.opacity > 0.15) candidates.push(m);
@@ -4557,6 +4940,22 @@
     let lastTouchEnd = 0;
     const TOUCH_GUARD_MS = 500;
 
+    function panCanvas(dx, dy) {
+      if (sphereViewer?.active) {
+        sphereViewer.turn(dx, dy);
+        return;
+      }
+      const speed = shareMode && viewMode === 'cluster' ? .72 : 1;
+      if (shareMotion?.matches) {
+        autoTarget = null;
+        ctrl.basePos.x -= dx * 0.06 * speed;
+        ctrl.basePos.y += dy * 0.06 * speed;
+      } else {
+        ctrl.targetVel.x -= dx * 0.025 * speed;
+        ctrl.targetVel.y += dy * 0.025 * speed;
+      }
+    }
+
     // Pointer — separate drag from click by tracking total movement.
     canvas.addEventListener('mousedown', (e) => {
       if (Date.now() - lastTouchEnd < TOUCH_GUARD_MS) return;
@@ -4579,8 +4978,7 @@
           focusPan.x = Math.max(-hw, Math.min(hw, focusPan.x - (e.clientX - ctrl.lastMouse.x) * 0.025));
           focusPan.y = Math.max(-hh, Math.min(hh, focusPan.y + (e.clientY - ctrl.lastMouse.y) * 0.025));
         } else if (!focus.active) {
-          ctrl.targetVel.x -= (e.clientX - ctrl.lastMouse.x) * 0.025;
-          ctrl.targetVel.y += (e.clientY - ctrl.lastMouse.y) * 0.025;
+          panCanvas(e.clientX - ctrl.lastMouse.x, e.clientY - ctrl.lastMouse.y);
         }
       }
       ctrl.lastMouse = { x: e.clientX, y: e.clientY };
@@ -4597,10 +4995,27 @@
     // Scroll → fly forward along –Z (positive deltaY = fly deeper).
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      if (focus.active) dismissFocus();
-      ctrl.scrollAccum += e.deltaY * 0.006;
-      ctrl.targetVel.z -= ctrl.scrollAccum;   // –Z is forward
-      ctrl.scrollAccum *= 0.8;
+      if (shareMode) {
+        // Read deltaMode before deltaY because some browsers adapt their wheel units.
+        const mode = e.deltaMode;
+        const delta = wheelPixels(e.deltaY, mode, canvas.clientHeight);
+        if (!delta) return;
+        if (sphereViewer.active) {
+          sphereViewer.zoom(delta * .025);
+          return;
+        }
+        if (focus.active) dismissFocus();
+        autoTarget = null;
+        flight.active = false;
+        const speed = viewMode === 'cluster' ? .72 : 1;
+        if (shareMotion.matches) ctrl.basePos.z -= THREE.MathUtils.clamp(delta * 0.04 * speed, -20, 20);
+        else ctrl.targetVel.z = THREE.MathUtils.clamp(ctrl.targetVel.z - delta * 0.006 * speed, -MAX_TARGET_VEL, MAX_TARGET_VEL);
+      } else {
+        if (focus.active) dismissFocus();
+        ctrl.scrollAccum += e.deltaY * 0.006;
+        ctrl.targetVel.z -= ctrl.scrollAccum;   // –Z is forward
+        ctrl.scrollAccum *= 0.8;
+      }
       dismissUI();
     }, { passive: false });
 
@@ -4631,8 +5046,7 @@
             focusPan.x = Math.max(-hw, Math.min(hw, focusPan.x - (e.touches[0].clientX - ctrl.lastMouse.x) * 0.025));
             focusPan.y = Math.max(-hh, Math.min(hh, focusPan.y + (e.touches[0].clientY - ctrl.lastMouse.y) * 0.025));
           } else if (!focus.active) {
-            ctrl.targetVel.x -= (e.touches[0].clientX - ctrl.lastMouse.x) * 0.025;
-            ctrl.targetVel.y += (e.touches[0].clientY - ctrl.lastMouse.y) * 0.025;
+            panCanvas(e.touches[0].clientX - ctrl.lastMouse.x, e.touches[0].clientY - ctrl.lastMouse.y);
           }
         }
         ctrl.lastMouse = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -4642,7 +5056,17 @@
           e.touches[1].clientY - e.touches[0].clientY
         );
         if (focus.active) dismissFocus();
-        ctrl.targetVel.z -= (ctrl.pinch - d) * 0.05;  // pinch in = fly forward (–Z)
+        const speed = shareMode && viewMode === 'cluster' ? .72 : 1;
+        const zoom = (shareMode ? d - ctrl.pinch : ctrl.pinch - d) * speed;
+        if (sphereViewer?.active) {
+          sphereViewer.zoom(-zoom * .15);
+          ctrl.pinch = d;
+          return;
+        }
+        if (shareMotion?.matches) {
+          autoTarget = null;
+          ctrl.basePos.z -= zoom * 0.17;
+        } else ctrl.targetVel.z -= zoom * 0.05;
         ctrl.pinch = d;
       }
     }, { passive: true });
@@ -4659,7 +5083,11 @@
     }, { passive: true });
 
     // Keyboard.
+    const sharePanKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+      'a', 'd', 'w', 's', '-', '+', '=']);
     window.addEventListener('keydown', (e) => {
+      if (shareMode && (shareIntro?.playing || e.defaultPrevented ||
+          e.target?.closest?.('select, #sphere-photo'))) return;
       if (e.key === 'Escape') {
         const ov = document.getElementById('import');
         const bm = document.getElementById('bookmarks');
@@ -4671,20 +5099,53 @@
         if (ov && ov.classList.contains('open')) { ov.classList.remove('open'); return; }
         if (bm && bm.classList.contains('open')) { closeBookmarks(); return; }
         if (pn && pn.classList.contains('open')) { closeFilters(); return; }
+        if (sphereViewer?.active) {
+          selectShareGroup(null, shareMatches);
+          document.querySelector('#constellation-list button').focus();
+          return;
+        }
         const mp = document.getElementById('music-panel');
         if (mp && mp.classList.contains('open')) { closeMusic(); return; }
         dismissFocus(); return;
       }
-      // Don't steer the camera while typing in the search field.
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-      if (!shareMode && (e.key === 'b' || e.key === 'B') && focus.active) { toggleBookmark(); return; }
+      if (sphereViewer?.active && e.target === canvas && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        inspectSharePhoto(sphereViewer.pick(canvas.clientWidth / 2, canvas.clientHeight / 2));
+        return;
+      }
+      if (shareMode) {
+        if (!sharePanKeys.has(e.key) || e.altKey || e.ctrlKey || e.metaKey ||
+            e.target?.closest?.('input, textarea, button, a, [contenteditable]')) return;
+        e.preventDefault();
+      } else {
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if ((e.key === 'b' || e.key === 'B') && focus.active) { toggleBookmark(); return; }
+      }
       keys.add(e.key);
       if (keys.size) dismissUI();
     });
     window.addEventListener('keyup', (e) => keys.delete(e.key));
 
-    function applyKeys() {
-      const a = 0.6;
+    if (shareMode) {
+      const resetInput = () => {
+        keys.clear();
+        ctrl.velocity.set(0, 0, 0);
+        ctrl.targetVel.set(0, 0, 0);
+        ctrl.isDragging = ctrl.didDrag = ctrl.hadMultiTouch = false;
+        ctrl.pinch = null;
+        canvas.classList.remove('drag');
+      };
+      window.addEventListener('blur', resetInput);
+      shareMotion.addEventListener('change', resetInput);
+      canvas.addEventListener('touchcancel', resetInput);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) resetInput();
+        frame._last = null;
+      });
+    }
+
+    function applyKeys(frameScale = 1) {
+      const a = 0.6 * frameScale;
       if (keys.has('ArrowLeft')  || keys.has('a')) ctrl.targetVel.x -= a;
       if (keys.has('ArrowRight') || keys.has('d')) ctrl.targetVel.x += a;
       if (keys.has('ArrowUp')    || keys.has('w')) ctrl.targetVel.y += a;
@@ -4698,6 +5159,7 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      if (shareMode && focus.active && focus.mesh) frameFocusedPhoto(focus.mesh);
     });
 
     /* ════════════════════════════════════════════════════════════════════════
@@ -4711,8 +5173,25 @@
        ════════════════════════════════════════════════════════════════════════ */
     function frame(now) {
       requestAnimationFrame(frame);
-      const dt = Math.min(50, now - (frame._last || now)); frame._last = now;
-      applyKeys();
+      const dt = Math.min(50, now - (frame._last ?? now)); frame._last = now;
+      const reduced = shareMotion?.matches;
+      if (sphereViewer?.active) {
+        const step = dt * .18;
+        if (keys.has('ArrowLeft') || keys.has('a')) sphereViewer.turn(step, 0);
+        if (keys.has('ArrowRight') || keys.has('d')) sphereViewer.turn(-step, 0);
+        if (keys.has('ArrowUp') || keys.has('w')) sphereViewer.turn(0, step);
+        if (keys.has('ArrowDown') || keys.has('s')) sphereViewer.turn(0, -step);
+        if (keys.has('-')) sphereViewer.zoom(dt * .028);
+        if (keys.has('+') || keys.has('=')) sphereViewer.zoom(-dt * .028);
+        const controlsOpen = sharePhotoDialog.open || sharePanelOpen;
+        const allowDrift = shareSphereDrift && !controlsOpen;
+        sphereViewer.render(now, dt, reduced, allowDrift);
+        constellation.tick(now, dt, sphereViewer.position, false);
+        return;
+      }
+      const blend = (amount) => !shareMode ? amount : reduced ? 1 : timeFactor(amount, dt);
+      const clusterMotion = shareMode && viewMode === 'cluster';
+      applyKeys(shareMode ? dt / FRAME_MS * (clusterMotion ? .72 : 1) : 1);
 
       // Gesture intent — applied DIRECTLY to the camera (no velocity/inertia): the
       // view moves only while the hand is actually dragging and stops the instant it
@@ -4734,14 +5213,15 @@
       }
 
       // User input cancels an in-progress camera flight and hands back control.
-      const flying = flight.active;
-      const userMoving = ctrl.isDragging || keys.size ||
+      const dragging = ctrl.isDragging && (!shareMode || ctrl.didDrag);
+      const userMoving = dragging || (shareMode && ctrl.pinch !== null) || keys.size ||
         (Math.abs(ctrl.targetVel.x) + Math.abs(ctrl.targetVel.y) + Math.abs(ctrl.targetVel.z)) > 0.5;
       if (flight.active && userMoving) flight.active = false;
+      if (shareMode && userMoving) autoTarget = null;
 
       if (flight.active) {
         // Quadratic bezier swoop with easeInOutCubic timing.
-        flight.t = Math.min(1, flight.t + dt / 1000 / flight.dur);
+        flight.t = reduced ? 1 : Math.min(1, flight.t + dt / 1000 / flight.dur);
         const te = flight.t < 0.5 ? 4 * flight.t ** 3 : 1 - Math.pow(-2 * flight.t + 2, 3) / 2;
         const u = 1 - te;
         ctrl.basePos.x = u * u * flight.p0.x + 2 * u * te * flight.p1.x + te * te * flight.p2.x;
@@ -4754,14 +5234,22 @@
         ctrl.velocity.set(0, 0, 0);
         ctrl.targetVel.set(0, 0, 0);
         // focusPan lets the user pan within a wide/tall image; lerp toward target+offset.
-        ctrl.basePos.x = lerp(ctrl.basePos.x, focus.target.x + focusPan.x, 0.055);
-        ctrl.basePos.y = lerp(ctrl.basePos.y, focus.target.y + focusPan.y, 0.055);
-        ctrl.basePos.z = lerp(ctrl.basePos.z, focus.target.z, 0.055);
+        const follow = blend(0.055);
+        ctrl.basePos.x = lerp(ctrl.basePos.x, focus.target.x + focusPan.x, follow);
+        ctrl.basePos.y = lerp(ctrl.basePos.y, focus.target.y + focusPan.y, follow);
+        ctrl.basePos.z = lerp(ctrl.basePos.z, focus.target.z, follow);
         // Ease the plane toward its hi-res true size (no-op until that load lands).
         if (focus.mesh) {
-          focus.mesh.scale.x = lerp(focus.mesh.scale.x, focus.scaleTarget.x, 0.1);
-          focus.mesh.scale.y = lerp(focus.mesh.scale.y, focus.scaleTarget.y, 0.1);
+          const scaleFollow = blend(0.1);
+          focus.mesh.scale.x = lerp(focus.mesh.scale.x, focus.scaleTarget.x, scaleFollow);
+          focus.mesh.scale.y = lerp(focus.mesh.scale.y, focus.scaleTarget.y, scaleFollow);
         }
+      } else if (reduced) {
+        ctrl.basePos.addScaledVector(ctrl.targetVel, 4);
+        ctrl.velocity.set(0, 0, 0);
+        ctrl.targetVel.set(0, 0, 0);
+      } else if (shareMode) {
+        advanceMomentum(ctrl.basePos, ctrl.velocity, ctrl.targetVel, dt, VELOCITY_LERP, VELOCITY_DECAY);
       } else {
         ctrl.velocity.x = lerp(ctrl.velocity.x, ctrl.targetVel.x, VELOCITY_LERP);
         ctrl.velocity.y = lerp(ctrl.velocity.y, ctrl.targetVel.y, VELOCITY_LERP);
@@ -4780,19 +5268,24 @@
       // flight: on mobile, tapping to dismiss the filter sheet or focus a node would
       // otherwise strand the camera before it ever frames the (off-origin) cluster.
       if (autoTarget && !focus.active) {
-        ctrl.basePos.x = lerp(ctrl.basePos.x, autoTarget.x, 0.06);
-        ctrl.basePos.y = lerp(ctrl.basePos.y, autoTarget.y, 0.06);
-        ctrl.basePos.z = lerp(ctrl.basePos.z, autoTarget.z, 0.06);
-        const realDrag = ctrl.isDragging && ctrl.didDrag;
-        const impulse  = (Math.abs(ctrl.targetVel.x) + Math.abs(ctrl.targetVel.y) + Math.abs(ctrl.targetVel.z)) > 0.5;
-        if (realDrag || keys.size || impulse || ctrl.basePos.distanceTo(autoTarget) < 1.5) autoTarget = null;
+        ctrl.basePos.lerp(autoTarget, blend(clusterMotion ? .039 : .06));
+        if (shareMode) {
+          if (ctrl.basePos.distanceToSquared(autoTarget) < 0.25 ** 2) {
+            ctrl.basePos.copy(autoTarget);
+            autoTarget = null;
+          }
+        } else {
+          const realDrag = ctrl.isDragging && ctrl.didDrag;
+          const impulse = (Math.abs(ctrl.targetVel.x) + Math.abs(ctrl.targetVel.y) + Math.abs(ctrl.targetVel.z)) > 0.5;
+          if (realDrag || keys.size || impulse || ctrl.basePos.distanceTo(autoTarget) < 1.5) autoTarget = null;
+        }
       }
 
       // Subtle idle drift — the field never feels completely static.
       // Idle sway — suppressed in gesture mode so the view only ever moves on a drag.
-      const gActive = GestureController.state === 'active';
-      ctrl.drift.x = gActive ? 0 : Math.sin(now * 0.00019) * 0.55;
-      ctrl.drift.y = gActive ? 0 : Math.cos(now * 0.00016) * 0.55;
+      const noDrift = reduced || GestureController.state === 'active';
+      ctrl.drift.x = noDrift ? 0 : Math.sin(now * 0.00019) * 0.55;
+      ctrl.drift.y = noDrift ? 0 : Math.cos(now * 0.00016) * 0.55;
       camera.position.set(
         ctrl.basePos.x + ctrl.drift.x,
         ctrl.basePos.y + ctrl.drift.y,
@@ -4850,10 +5343,14 @@
       }
 
       // AIC art fades fully out in cluster mode, back in for explore.
-      aicVisibility = lerp(aicVisibility, viewMode === 'cluster' ? 0 : 1, 0.06);
+      const inIntro = shareIntro?.playing;
+      aicVisibility = lerp(aicVisibility, viewMode === 'cluster' || shareFilterCount || inIntro ? 0 : 1, blend(0.06));
 
       // Background dim — smoothly darken everything except the focused plane.
-      focus.dimAlpha = lerp(focus.dimAlpha, focus.active ? 1 : 0, 0.07);
+      const layoutFollow = blend(clusterMotion ? .052 : .07);
+      const ambientFade = blend(0.18);
+      const photoFade = blend(0.16);
+      focus.dimAlpha = lerp(focus.dimAlpha, focus.active ? 1 : 0, layoutFollow);
       const bgScale = 1 - focus.dimAlpha * 0.78; // non-focused planes reach ~22% max opacity
 
       // Per-plane fade — grid distance × depth distance, smoothly eased.
@@ -4869,7 +5366,7 @@
       const colorFilterOn = filters.colors.size > 0;
       const dateNarrowed  = filters.dateMin > dateSpanMin || filters.dateMax < dateSpanMax;
       const anyFilterOn   = colorFilterOn || filters.locations.size || filters.orient.size
-                          || filters.tags.size || dateNarrowed || (shareMode && cameraFilter);
+                          || filters.tags.size || dateNarrowed;
 
       for (const entry of liveChunks.values()) {
         for (const mesh of entry.meshes) {
@@ -4894,11 +5391,16 @@
             : u.ambient ? (u.ambientSrc ? matchPhoto(u.ambientSrc.userData) : true)
             : (!colorFilterOn || filters.colors.has(u.bucket));
           const isFocused = focus.active && mesh === focus.mesh;
-          const target = Math.min(gridFade, depthFade * depthFade) * aicVisibility * (filterMatch ? 1 : 0.08) * (isFocused ? 1 : bgScale);
+          const atmosphere = shareMode && u.ambient && !isFocused
+            ? (.90 - .22 * Math.min(1, absDepth / DEPTH_FADE_END))
+              * (.36 + .64 * THREE.MathUtils.smoothstep(absDepth, 8, 37))
+            : 1;
+          const target = Math.min(gridFade, depthFade * depthFade) * aicVisibility
+            * (filterMatch ? 1 : 0.08) * (isFocused ? 1 : bgScale) * atmosphere;
 
           u.opacity = (target < INVIS_THRESHOLD && u.opacity < INVIS_THRESHOLD)
             ? 0
-            : lerp(u.opacity, target, 0.18);
+            : lerp(u.opacity, target, ambientFade);
 
           const fullyOpaque = u.opacity > 0.99;
           mesh.material.opacity  = fullyOpaque ? 1 : u.opacity;
@@ -4907,22 +5409,23 @@
         }
       }
 
+      if (clusterMotion) constellation.tick(now, dt, camera.position, !reduced);
       // Personal photos — animate toward home/cluster target, fade by depth × match.
-      for (let i = 0; i < personalMeshes.length; i++) {
-        const mesh = personalMeshes[i];
+      const frameMeshes = shareMode ? shareMatches : personalMeshes;
+      for (let i = 0; i < frameMeshes.length; i++) {
+        const mesh = frameMeshes[i];
         // FPS-guard soft cap: hide nodes beyond the budget to recover frame rate.
         if (i >= nodeBudget) { mesh.visible = false; mesh.material.opacity = 0; mesh.userData.opacity = 0; continue; }
         const u = mesh.userData;
         // Seed-only meshes exist solely for keyword/cluster metadata — invisible in explore mode.
         if (u.seedOnly && viewMode !== 'cluster') { mesh.visible = false; u.opacity = 0; continue; }
-        const tgt = viewMode === 'cluster' ? u.clusterPos : u.homePos;
-        mesh.position.x = lerp(mesh.position.x, tgt.x, 0.07);
-        mesh.position.y = lerp(mesh.position.y, tgt.y, 0.07);
-        mesh.position.z = lerp(mesh.position.z, tgt.z, 0.07);
+        let targetPosition = viewMode === 'cluster' ? u.clusterPos : u.homePos;
+        if (clusterMotion && u.clusterOrbit) targetPosition = orbitTarget.copy(targetPosition).add(u.clusterOrbit.offset);
+        mesh.position.lerp(targetPosition, layoutFollow);
 
         // In cluster mode every matched photo stays visible (no depth culling).
         let depthFade = 1;
-        if (viewMode !== 'cluster') {
+        if (viewMode !== 'cluster' && !shareFilterCount) {
           const absDepth = Math.abs(mesh.position.z - camZ);
           depthFade = absDepth <= DEPTH_FADE_START
             ? 1
@@ -4930,13 +5433,17 @@
           depthFade *= depthFade;
         }
         const isFocused = focus.active && mesh === focus.mesh;
-        const dimFactor = isFocused ? 1 : bgScale;   // focused plane ignores the dim
+        // Keep the landing tiles nearly transparent while their textures warm up.
+        // Reveal them only when the matching cards are arriving.
+        let introDim = 1;
+        if (inIntro) introDim = u.introSample ? .018 + .982 * shareIntro.handoff : .20;
+        const dimFactor = isFocused ? 1 : bgScale * introDim;
         // The focused plane is always fully opaque, even if a filter excludes it.
         const target = depthFade * (isFocused || u.match ? 1 : 0.1) * dimFactor;
 
         u.opacity = (target < INVIS_THRESHOLD && u.opacity < INVIS_THRESHOLD)
           ? 0
-          : lerp(u.opacity, target, 0.16);
+          : lerp(u.opacity, target, photoFade);
 
         const fullyOpaque = u.opacity > 0.99;
         mesh.material.opacity   = fullyOpaque ? 1 : u.opacity;
@@ -5195,24 +5702,29 @@
     // Atlas Archive UI — dock, import panel, window-wide drag & drop, bookmarks.
     optimalCount = calculateOptimalNodeCount();
     setupDock();
-    setupDockAutoHide();
     setupDraggableSheets();
     if (shareMode) {
+      document.getElementById('share-dismiss-focus').onclick = dismissFocus;
       canvasSource = 'uploads';
       ambientActive = false;
-      document.getElementById('wordmark').onclick = resetView;
-      initPersonal().then(() => {
-        setupShareCamera();
+      shareIntro = startIntro(document.getElementById('load'), shareMotion);
+      if (shareIntro.playing) aicVisibility = 0;
+      Promise.all([initPersonal(), localPeople]).then(([, people]) => {
         placeConstellation();
+        const samples = placeIntroPhotos(shareIntro.cards);
         nodeBudget = personalMeshes.length;
         centerOnCollection();
+        initShareCollection(people);
         setupShareModes();
         buildAmbientPool();
         ambientActive = true;
-        document.getElementById('load').classList.add('fade');
-        requestAnimationFrame(frame);
+        requestAnimationFrame((now) => {
+          frame(now);
+          shareIntro.ready((id) => projectIntroPhoto(samples.get(id)));
+        });
       }).catch(fallback);
     } else {
+      setupDockAutoHide();
       setupImport();
       setupWindowDrop();
       loadBookmarkIds();
