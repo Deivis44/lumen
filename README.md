@@ -1,16 +1,44 @@
-# LUMEN Share
+<p align="center">
+  <img src="docs/media/lumen-social.jpg" alt="LUMEN Share. Exploración fotográfica en 3D con paisajes de costa, cañón y bosque" width="100%">
+</p>
 
-LUMEN transforma una carpeta de fotos en una colección web que puedes explorar en 3D, recorrer por constelaciones o abrir en una cuadrícula. La colección conserva los encuadres fotográficos, carga miniaturas para navegar y ofrece resolución completa bajo demanda.
+<h1 align="center">LUMEN Share</h1>
 
-La primera beta pública es [v0.1.0-beta.1](https://github.com/Deivis44/lumen/releases/tag/v0.1.0-beta.1). La descarga incluye una demo web con tres paisajes generados para el proyecto. Se desarrolla a partir del visor [VisualAtlas](https://github.com/beneb85/visual-atlas) de beneb85 y sus colaboradores. Deivis44 mantiene LUMEN. [Procedencia](docs/development/provenance.md) · [Cambios](CHANGELOG.md)
+<p align="center">
+  Convierte una carpeta de fotos en una colección web inmersiva.<br>
+  Recorre las imágenes en 3D, acércate a los detalles y comparte la colección desde el navegador.
+</p>
 
-![Vista Explorar con paisajes de demostración](docs/media/explorar.webp)
+<p align="center">
+  <a href="#inicio-rápido"><strong>Empezar</strong></a> ·
+  <a href="https://github.com/Deivis44/lumen/releases/download/v0.1.0-beta.1/lumen-demo-static.zip">Descargar la demo</a> ·
+  <a href="https://github.com/Deivis44/lumen/releases/tag/v0.1.0-beta.1">Beta pública v0.1.0-beta.1</a>
+</p>
 
-[Ver captura de Cuadrícula](docs/media/cuadricula.webp)
+## Una colección, tres formas de explorar
+
+![Vista Explorar con fotos flotantes y controles de navegación](docs/media/explorar.webp)
+
+| Vista | Qué puedes hacer |
+| --- | --- |
+| **Explorar** | Mueve la cámara por el espacio, acércate con la rueda o la pinza y toca una foto para enfocarla. |
+| **Constelación** | Elige un grupo en el mapa y mira alrededor desde el interior de su esfera. Salta entre grupos o vuelve a la vista general. |
+| **Cuadrícula** | Abre una foto a pantalla amplia, recorre la tira de miniaturas y amplía el detalle. Puedes abrir una copia a resolución completa. |
+
+Los filtros se comparten entre las tres vistas. Puedes filtrar por color y orientación, y por fecha y cámara cuando esos datos se incluyeron al exportar. El visor sigue el tema del sistema o te permite elegir claro u oscuro.
+
+<details>
+<summary>Ver la cuadrícula de la demo</summary>
+
+![Cuadrícula de LUMEN con imágenes horizontal, vertical y cuadrada en sus proporciones](docs/media/cuadricula.webp)
+
+</details>
+
+Las capturas y la portada usan [las imágenes sintéticas de la demo](examples/demo/README.md).
 
 ## Inicio rápido
 
-Necesitas Linux, Python 3.11 o posterior y un navegador moderno. El visor espacial usa WebGL y la cuadrícula ofrece un respaldo. Instala Pillow con la versión fijada por el proyecto. Node.js es opcional para las pruebas del visor.
+**Requisitos** · Linux, Python 3.11 o posterior y un navegador moderno. Las vistas 3D usan WebGL. Cuadrícula ofrece una alternativa para equipos con WebGL desactivado.
 
 ```bash
 git clone https://github.com/Deivis44/lumen.git
@@ -18,42 +46,53 @@ cd lumen
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+
 python -m lumen_share export --source examples/demo --output exports/demo --title "LUMEN Demo"
 python -m lumen_share serve exports/demo --port 8080
 ```
 
-Abre [la colección local](http://127.0.0.1:8080/). Para usar tus imágenes, cambia `--source` a una carpeta elegida y usa un destino nuevo fuera de ella. Se incluyen subcarpetas visibles y archivos JPEG, PNG y WebP estáticos. Un archivo de esos formatos que no se pueda procesar detiene la exportación. Usa Ctrl+C para detener el servidor.
+Abre [localhost:8080](http://127.0.0.1:8080/). Pulsa **Ctrl+C** en la terminal para detener el servidor.
 
-### Explorar una colección
+Si descargaste la demo ya exportada, descomprímela y sirve la carpeta `lumen-demo` con el mismo comando `serve`. Usa la ruta de la carpeta descomprimida.
 
-| Vista | Uso |
+## Crear y compartir tu colección
+
+Selecciona una carpeta con las fotos que quieres incluir. LUMEN admite JPEG, PNG y WebP estáticos en la carpeta y sus subcarpetas visibles. Usa un destino nuevo y separado de las fotos de origen.
+
+```bash
+python -m lumen_share export \
+  --source "/ruta/a/mis-fotos" \
+  --output exports/fin-de-semana \
+  --title "Fin de semana"
+
+python -m lumen_share inventory exports/fin-de-semana
+python -m lumen_share serve exports/fin-de-semana --port 8080
+```
+
+El inventario enumera qué archivos servirás. La exportación funciona como un sitio estático para alojarla por separado. Para compartir desde tu laptop, sigue la guía de HTTPS temporal. Un enlace sin autenticación permite entrar a cualquiera que lo tenga. [Guía de publicación y seguridad](docs/security.md)
+
+### Calidad y privacidad
+
+LUMEN conserva los originales y genera las copias en el destino. El navegador carga miniaturas para navegar y previsualizaciones para enfocar. **Resolución completa** abre una copia derivada a tamaño completo. Los derivados públicos excluyen EXIF, GPS, XMP y nombres de archivo de origen.
+
+| Opción | Cuándo usarla |
 | --- | --- |
-| **Explorar** | Arrastra para moverte, usa la rueda o la pinza para avanzar y toca una foto para enfocarla. La primera visita muestra la entrada, que puedes omitir o repetir con el control junto al título. |
-| **Constelación** | Elige un grupo y mira alrededor desde el centro de su esfera. **Mapa** muestra tu posición y permite saltar a otro grupo. **Vista general** invierte el viaje. |
-| **Cuadrícula** | Abre una foto y usa la tira o las flechas. Los botones de zoom, la rueda y la pinza permiten ampliar. **Resolución completa** abre la copia a sus dimensiones de captura. |
+| `--sizes 256 640 2048` | Ajusta el lado largo de miniaturas y vistas previas. |
+| `--include-date` · `--include-camera` | Publica el día de captura o el modelo de cámara si existen en los metadatos. Con fecha, Cuadrícula ordena las fotos cronológicamente. |
+| `--metadata-report private/coleccion.json` | Guarda un informe fuera del sitio exportado. |
+| `--keep-originals` | Incluye los archivos intactos con sus metadatos, incluido GPS si existe. |
 
-Los filtros y la foto seleccionada se conservan entre vistas. Al exportar con `--include-date`, la galería ordena las fotos por fecha de captura y deja al final las fotos sin fecha. Puedes escoger el tema claro, oscuro o del sistema.
+### Personas con digiKam
 
-## Privacidad y publicación
+La beta puede leer nombres de caras confirmadas en archivos XMP de digiKam. **Filtros → Persona** aplica la selección en las tres vistas. Esta modalidad requiere habilitar un álbum local y abrir el visor con una clave de sesión. Los nombres quedan fuera de la colección publicada. [Configurar Personas con digiKam](docs/guides/digikam.md)
 
-Las copias se generan en el destino, sin cambiar los archivos fuente. El catálogo público contiene dimensiones y colores calculados por defecto. Los JPEG y PNG derivados se guardan sin EXIF, GPS, XMP ni nombres de origen.
+## Estado de la beta
 
-| Opción de exportación | Efecto |
-| --- | --- |
-| `--include-date` | Incluye el día de captura, solo cuando consta en EXIF. |
-| `--include-camera` | Incluye el modelo de cámara. |
-| `--metadata-report private/mi-dia.json` | Escribe un informe fuera de la colección. |
-| `--keep-originals` | Incluye archivos intactos y sus metadatos. Úsala cuando quieras compartirlos. |
-| `--sizes 256 640 2048` | Ajusta el lado largo de miniaturas y previsualizaciones. |
+Share se centra en exportar carpetas seleccionadas. La biblioteca persistente, la búsqueda semántica, RAW, HEIC, vídeo e Immich están en el roadmap. Queda medir el rendimiento con miles de fotos y verificar la experiencia en teléfonos físicos. [Roadmap](docs/roadmap.md) · [Cambios](CHANGELOG.md)
 
-Para compartir, comprueba la exportación con `python -m lumen_share inventory exports/mi-dia`. Luego puedes servir la carpeta de forma estática o usar HTTPS temporal con el procedimiento de [Seguridad](docs/security.md). Cualquiera que reciba un enlace sin autenticación puede abrir la colección. El servidor y el túnel que apuntan a la laptop necesitan permanecer activos.
+## Desarrollo y créditos
 
-El piloto [Personas con digiKam](docs/guides/digikam.md) consulta archivos XMP en modo local. Los nombres y las regiones de rostro se excluyen de las colecciones públicas.
+El visor deriva de [VisualAtlas](https://github.com/beneb85/visual-atlas), de beneb85 y sus colaboradores. Deivis44 mantiene LUMEN. El repositorio conserva el aviso del proyecto original y las licencias de Three.js y Manrope. [Procedencia](docs/development/provenance.md) · [Licencia MIT](LICENSE) · [Avisos](NOTICE)
 
-## Alcance de la beta
-
-Share trabaja con carpetas seleccionadas. La biblioteca persistente, RAW y HEIC, video, modelos locales de búsqueda, Immich y Docker ARM64 forman parte del [roadmap](docs/roadmap.md). El rendimiento con miles de fotos y el uso en un teléfono físico siguen por medir.
-
-El código y los recursos que se redistribuyen llevan sus avisos en [LICENSE](LICENSE) y [NOTICE](NOTICE). La interfaz incluye Manrope bajo SIL OFL. Para usar Satoshi en tu propio sitio, puedes pasar el archivo WOFF2 variable oficial con `--satoshi`. [Satoshi](https://www.fontshare.com/fonts/satoshi) · [Licencia de Fontshare](https://www.fontshare.com/licenses/itf-ffl)
-
-[Arquitectura](docs/architecture/overview.md) · [Desarrollo](docs/development/setup.md) · [Contribuir](CONTRIBUTING.md) · [Preparar una release](docs/development/releases.md)
+- [Arquitectura](docs/architecture/overview.md) y [entorno de desarrollo](docs/development/setup.md)
+- [Contribuir](CONTRIBUTING.md) y [preparar una release](docs/development/releases.md)
