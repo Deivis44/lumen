@@ -82,13 +82,17 @@ LUMEN conserva los originales y genera las copias en el destino. El navegador ca
 | `--metadata-report private/coleccion.json` | Guarda un informe fuera del sitio exportado. |
 | `--keep-originals` | Incluye los archivos intactos con sus metadatos, incluido GPS si existe. |
 
-### Personas con digiKam
+### Filtrar por personas
 
-La beta puede leer nombres de caras confirmadas en archivos XMP de digiKam. **Filtros → Persona** aplica la selección en las tres vistas. Esta modalidad requiere habilitar un álbum local y abrir el visor con una clave de sesión. Los nombres quedan fuera de la colección publicada. [Configurar Personas con digiKam](docs/guides/digikam.md)
+El filtro local **Personas** lee etiquetas de rostro en archivos auxiliares `.xmp` junto a las fotos. La beta admite los esquemas de regiones MWG y Microsoft Photo y está probada con digiKam. El lector funciona con archivos compatibles de cualquier origen sin requerir digiKam instalado.
+
+Habilita un álbum local y abre el visor con su clave de sesión. **Filtros → Persona** aplica la selección en las tres vistas. Los nombres quedan fuera de la colección publicada. [Formatos compatibles y guía de configuración](docs/guides/digikam.md)
 
 ## Estado de la beta
 
 Share se centra en exportar carpetas seleccionadas. La biblioteca persistente, la búsqueda semántica, RAW, HEIC, vídeo e Immich están en el roadmap. Queda medir el rendimiento con miles de fotos y verificar la experiencia en teléfonos físicos. [Roadmap](docs/roadmap.md) · [Cambios](CHANGELOG.md)
+
+Para bibliotecas grandes, el siguiente paso propuesto es indexar localmente los metadatos y las personas. Así se pueden reutilizar las etiquetas que ya existen y leer solo los archivos que cambien. [Evolución del catálogo](docs/roadmap.md#metadatos-y-personas)
 
 ## Desarrollo y créditos
 

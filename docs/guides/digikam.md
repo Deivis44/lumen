@@ -2,13 +2,17 @@
 
 El piloto lee los nombres de regiones de rostro de archivos XMP junto a copias de una colección. Una foto puede contener varias personas. El filtro de una persona se combina con color, orientación, fecha y cámara. Se conserva al navegar en la misma pestaña.
 
+## Qué archivos admite la beta
+
+XMP representa metadatos en RDF/XML. Un archivo auxiliar o *sidecar* guarda esos datos junto a la foto y permite etiquetarla sin editar la imagen. LUMEN admite regiones MWG marcadas como `Face` y regiones Microsoft Photo con `PersonDisplayName`. El lector usa el nombre para filtrar y admite tanto `photo-00001.jpg.xmp` como `photo-00001.xmp`. [Especificación XMP de Adobe](https://github.com/adobe/xmp-docs/blob/master/Specifications.md)
+
+digiKam es la primera herramienta validada de extremo a extremo. Para probar una exportación de otra herramienta, conserva los nombres de las copias y verifica que sus sidecars incluyan las regiones compatibles. La beta requiere sidecars separados. El XMP incrustado, las etiquetas generales y los catálogos internos quedan fuera del flujo actual.
+
 ## Preparar el álbum
 
 1. Exporta una colección y copia los archivos de su carpeta `full/` a un directorio local nuevo fuera de la exportación. Conserva los nombres `photo-00001.jpg` o `photo-00001.png` para que LUMEN pueda encontrar la foto correspondiente.
 2. En **Settings → Configure digiKam → Collections**, registra la carpeta como colección local. Si quieres un álbum hijo, registra su carpeta padre.
 3. En **Metadata → Behavior**, activa **Face Tags (including face areas)**. En **Sidecars**, selecciona **Write to XMP sidecar only**. Confirma las etiquetas en la vista People y escribe los metadatos pendientes en los archivos del álbum. Las sugerencias sin confirmar se tratan en digiKam antes de la exportación. [Configuración de metadatos](https://docs.digikam.org/en/setup_application/metadata_settings.html) · [Vista Personas](https://docs.digikam.org/en/left_sidebar/people_view.html)
-
-LUMEN reconoce tanto `photo-00001.jpg.xmp` como `photo-00001.xmp`. Lee regiones MWG marcadas como rostro y regiones de personas Microsoft. Las etiquetas generales y el catálogo interno de digiKam quedan fuera de este piloto.
 
 ## Abrir la vista local
 

@@ -10,3 +10,11 @@
 | Open Source | Distribución y documentación | Instalación reproducible a partir de un repositorio y licencias de terceros verificadas |
 
 Las metas futuras incluyen 60 FPS, consultas indexadas por debajo de 100 ms y bibliotecas de 10.000 fotos. La evidencia medida se registra en [Progreso](development/progress.md).
+
+## Metadatos y personas
+
+**Share.** El exportador extrae datos técnicos de EXIF cuando existen y calcula la paleta a partir de los píxeles. El filtro local de personas consulta por separado las etiquetas de regiones XMP. [Arquitectura actual](architecture/overview.md) · [Personas en la beta](guides/digikam.md)
+
+**Library.** Se propone un catálogo SQLite para indexar fotos, metadatos y personas. Cada persona tendría un ID estable y cada dato conservaría su procedencia, como EXIF de la foto, XMP importado o análisis local. La prueba de salida es importar las etiquetas existentes, actualizar solo las fotos y los sidecars que cambien y medir tiempos de importación y filtrado en bibliotecas de 10.000 a 30.000 fotos. El catálogo podría incorporar XMP incrustado, campos descriptivos IPTC y datos de la API de Immich.
+
+**Intelligence.** El reconocimiento local sería optativo y se ejecutaría al indexar. Las sugerencias de agrupación conservarían su estado de revisión y la versión del modelo. Los nombres, recuadros y vectores faciales quedarían en el catálogo privado.
